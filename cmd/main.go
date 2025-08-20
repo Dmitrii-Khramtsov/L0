@@ -66,6 +66,16 @@ func (c *OrderCache) Clear() {
 	c.data = make(map[string]Order, 1000)
 }
 
+func WriteJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		http.Error(w, "failed to encode JSON", http.StatusInternalServerError)
+		fmt.Println("Анкодинг JSON не сработал")
+	}
+}
+
 func main() {
 	// var cache = struct {
 	// 	sync.RWMutex
@@ -90,17 +100,11 @@ func main() {
 		defer r.Body.Close()
 
 		if req.OrderID == "" {
-			w.WriteHeader(http.StatusBadRequest)
-
-			if err := json.NewEncoder(w).Encode(Operation{
+			WriteJSON(w, http.StatusBadRequest, Operation{
 				Operation: "post",
 				Status:    false,
 				Message:   "order_id is required",
-			},
-			); err != nil {
-				http.Error(w, "failed to encode JSON", http.StatusInternalServerError)
-				fmt.Println("Анкодинг JSON не сработал")
-			}
+			})
 
 			fmt.Printf("order_id не может быть пустым: %v\n", req.OrderID)
 			return
@@ -108,7 +112,7 @@ func main() {
 
 		cache.Set(req.OrderID, req)
 
-		json.NewEncoder(w).Encode(req)
+		WriteJSON(w, http.StatusCreated, req)
 
 		b, _ := json.MarshalIndent(req, "", "  ")
 		fmt.Println("Заказ добавлен:", string(b))
@@ -120,16 +124,11 @@ func main() {
 
 		resp, exist := cache.Get(id)
 		if !exist {
-			w.WriteHeader(http.StatusNotFound)
-			if err := json.NewEncoder(w).Encode(Operation{
+			WriteJSON(w, http.StatusNotFound, Operation{
 				Operation: "get",
 				Status:    false,
 				Message:   "order not found",
-			},
-			); err != nil {
-				http.Error(w, "failed to encode JSON", http.StatusInternalServerError)
-				fmt.Println("Анкодинг JSON не сработал")
-			}
+			})
 
 			fmt.Printf("Заказа с таким ID не существует: %v\n", id)
 			return
@@ -164,36 +163,61 @@ func main() {
 		}
 	})
 
+	r.Put("/order/{id}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		id := chi.URLParam(r, "id")
+
+		if _, exist := cache.Get(id); !exist {
+			WriteJSON(w, http.StatusNotFound, Operation{
+				Operation: "put",
+				Status:    false,
+				Message:   "order not found",
+			})
+			return
+		}
+
+		var req Order
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			WriteJSON(w, http.StatusBadRequest, Operation{
+				Operation: "put",
+				Status:    false,
+				Message:   "invalid JSON",
+			})
+			return
+		}
+		defer r.Body.Close()
+
+		req.OrderID = id
+		cache.Set(id, req)
+
+		WriteJSON(w, http.StatusOK, Operation{
+			Operation: "put",
+			Status:    true,
+			Message:   "order updated",
+		})
+	})
+
 	r.Delete("/order/{id}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		id := chi.URLParam(r, "id")
 
 		del := cache.Delete(id)
 		if !del {
-			w.WriteHeader(http.StatusNotFound)
-			if err := json.NewEncoder(w).Encode(Operation{
-				Operation: "get",
+			WriteJSON(w, http.StatusNotFound, Operation{
+				Operation: "delete",
 				Status:    false,
 				Message:   "order not found",
-			},
-			); err != nil {
-				http.Error(w, "failed to encode JSON", http.StatusInternalServerError)
-				fmt.Println("Анкодинг JSON не сработал")
-			}
+			})
 
 			fmt.Printf("Заказа с таким ID не существует: %v\n", id)
 			return
 		}
 
-		if err := json.NewEncoder(w).Encode(Operation{
+		WriteJSON(w, http.StatusOK, Operation{
 			Operation: "delete",
 			Status:    true,
 			Message:   "successfully deleted",
-		}); err != nil {
-			http.Error(w, "failed to encode JSON", http.StatusInternalServerError)
-			fmt.Println("Анкодинг JSON не сработал")
-			return
-		}
+		})
 	})
 
 	http.ListenAndServe(":8080", r)
